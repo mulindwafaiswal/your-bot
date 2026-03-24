@@ -1,0 +1,5 @@
+Flask
+gunicorn
+requests
+python-dotenv
+py-clob-client

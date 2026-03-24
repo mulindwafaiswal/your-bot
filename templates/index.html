@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ETH Bot</title>
+
+    <link rel="manifest" href="/static/manifest.json">
+    <meta name="theme-color" content="#0f172a">
+    <link rel="apple-touch-icon" href="/static/icon.png">
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 16px;
+            font-family: Arial, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+
+        .container {
+            max-width: 980px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 18px;
+        }
+
+        .card {
+            background: #1e293b;
+            border-radius: 18px;
+            padding: 18px;
+            margin-bottom: 18px;
+        }
+
+        .buttons {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        button {
+            border: none;
+            border-radius: 14px;
+            padding: 16px;
+            font-size: 24px;
+            cursor: pointer;
+            color: white;
+        }
+
+        .start-btn {
+            background: #22c55e;
+        }
+
+        .stop-btn {
+            background: #ef4444;
+        }
+
+        .message {
+            margin-top: 10px;
+            color: #facc15;
+        }
+
+        .last-updated {
+            margin-top: 10px;
+            color: #94a3b8;
+            font-size: 13px;
+            text-align: right;
+        }
+
+        h2 {
+            margin-bottom: 12px;
+        }
+
+        .status-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        .status-item {
+            background: #0f172a;
+            border-radius: 12px;
+            padding: 12px;
+        }
+
+        .label {
+            font-size: 12px;
+            color: #94a3b8;
+        }
+
+        .value {
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        .bucket-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-top: 12px;
+        }
+
+        .side-box {
+            background: #0f172a;
+            border-radius: 12px;
+            padding: 12px;
+        }
+
+        .side-title {
+            font-weight: bold;
+            margin-bottom: 6px;
+        }
+
+        pre {
+            background: black;
+            padding: 10px;
+            border-radius: 10px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <h1>ETH Bot</h1>
+
+    <!-- CONTROL -->
+    <div class="card">
+        <div class="buttons">
+            <button class="start-btn" onclick="startBot()">Start</button>
+            <button class="stop-btn" onclick="stopBot()">Stop</button>
+        </div>
+
+        <div id="message" class="message"></div>
+        <div id="lastUpdated" class="last-updated"></div>
+    </div>
+
+    <!-- STATUS -->
+    <div class="card">
+        <h2>Status</h2>
+        <div id="statusGrid" class="status-grid"></div>
+
+        <div id="bucketSection" style="display:none;">
+            <h3>Current Market</h3>
+            <div id="bucketGrid" class="bucket-grid"></div>
+
+            <h3>UP / DOWN</h3>
+            <div class="bucket-grid">
+                <div id="upBox" class="side-box"></div>
+                <div id="downBox" class="side-box"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- LOGS -->
+    <div class="card">
+        <h2>Logs</h2>
+        <pre id="logs"></pre>
+    </div>
+
+</div>
+
+<script>
+let lastData = null;
+
+async function fetchJSON(url, options = {}) {
+    const res = await fetch(url, options);
+    return await res.json();
+}
+
+function yesNo(v) {
+    return v ? "Yes" : "No";
+}
+
+function formatPrice(p) {
+    if (p === null || p === undefined) return "N/A";
+    return Number(p).toFixed(3);
+}
+
+function renderStatus(data) {
+    lastData = data;
+
+    document.getElementById("statusGrid").innerHTML = `
+        <div class="status-item"><div class="label">Status</div><div class="value">${data.status}</div></div>
+        <div class="status-item"><div class="label">Running</div><div class="value">${yesNo(data.running)}</div></div>
+        <div class="status-item"><div class="label">Now</div><div class="value">${data.now_tr}</div></div>
+        <div class="status-item"><div class="label">Active Hours</div><div class="value">${yesNo(data.in_active_hours)}</div></div>
+        <div class="status-item"><div class="label">Session Start</div><div class="value">${data.session_start}</div></div>
+        <div class="status-item"><div class="label">Session End</div><div class="value">${data.session_end}</div></div>
+    `;
+
+    if (!data.current_bucket) {
+        document.getElementById("bucketSection").style.display = "none";
+        return;
+    }
+
+    document.getElementById("bucketSection").style.display = "block";
+
+    const b = data.current_bucket;
+
+    document.getElementById("bucketGrid").innerHTML = `
+        <div class="status-item"><div class="label">Slug</div><div class="value">${b.slug}</div></div>
+        <div class="status-item"><div class="label">Event</div><div class="value">${b.event_title}</div></div>
+        <div class="status-item"><div class="label">Start</div><div class="value">${b.start}</div></div>
+        <div class="status-item"><div class="label">End</div><div class="value">${b.end}</div></div>
+        <div class="status-item"><div class="label">Bought</div><div class="value">${b.bought_side || "None"}</div></div>
+    `;
+
+    document.getElementById("upBox").innerHTML = `
+        <div class="side-title">UP</div>
+        <div>Price: ${formatPrice(b.up.current_price)}</div>
+        <div>${b.up.state_text}</div>
+    `;
+
+    document.getElementById("downBox").innerHTML = `
+        <div class="side-title">DOWN</div>
+        <div>Price: ${formatPrice(b.down.current_price)}</div>
+        <div>${b.down.state_text}</div>
+    `;
+}
+
+function renderLogs(data) {
+    document.getElementById("logs").innerText = data.logs.join("\n");
+}
+
+function updateClock() {
+    document.getElementById("lastUpdated").innerText =
+        "Last updated: " + new Date().toLocaleTimeString();
+}
+
+async function loadAll() {
+    const status = await fetchJSON("/api/status");
+    const logs = await fetchJSON("/api/logs?limit=100");
+
+    renderStatus(status);
+    renderLogs(logs);
+    updateClock();
+}
+
+async function startBot() {
+    await fetch("/api/start", { method: "POST" });
+    loadAll();
+}
+
+async function stopBot() {
+    await fetch("/api/stop", { method: "POST" });
+    loadAll();
+}
+
+setInterval(loadAll, 1000);
+setInterval(updateClock, 1000);
+
+loadAll();
+</script>
+
+</body>
+</html>
