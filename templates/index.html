@@ -32,6 +32,15 @@
             margin-bottom: 18px;
         }
 
+        h2 {
+            margin-bottom: 12px;
+        }
+
+        h3 {
+            margin-top: 18px;
+            margin-bottom: 10px;
+        }
+
         .card {
             background: #1e293b;
             border-radius: 18px;
@@ -74,17 +83,26 @@
             text-align: right;
         }
 
-        h2 {
-            margin-bottom: 12px;
-        }
-
         .status-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 12px;
         }
 
+        .bucket-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-top: 12px;
+        }
+
         .status-item {
+            background: #0f172a;
+            border-radius: 12px;
+            padding: 12px;
+        }
+
+        .side-box {
             background: #0f172a;
             border-radius: 12px;
             padding: 12px;
@@ -98,32 +116,60 @@
         .value {
             font-size: 18px;
             font-weight: bold;
-        }
-
-        .bucket-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 12px;
-            margin-top: 12px;
-        }
-
-        .side-box {
-            background: #0f172a;
-            border-radius: 12px;
-            padding: 12px;
+            word-break: break-word;
         }
 
         .side-title {
             font-weight: bold;
-            margin-bottom: 6px;
+            margin-bottom: 10px;
+            font-size: 18px;
+        }
+
+        .side-line {
+            margin: 8px 0;
+            font-size: 16px;
+            line-height: 1.35;
         }
 
         pre {
             background: black;
             padding: 10px;
             border-radius: 10px;
-            max-height: 300px;
+            max-height: 500px;
+            overflow-x: auto;
             overflow-y: auto;
+            white-space: pre;
+            word-break: normal;
+            font-size: 13px;
+            line-height: 1.4;
+            font-family: Consolas, Monaco, "Courier New", monospace;
+        }
+
+        @media (max-width: 700px) {
+            .buttons {
+                grid-template-columns: 1fr;
+            }
+
+            .status-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+
+            .bucket-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+
+            button {
+                font-size: 20px;
+                padding: 14px;
+            }
+
+            .value {
+                font-size: 16px;
+            }
+
+            .side-line {
+                font-size: 15px;
+            }
         }
     </style>
 </head>
@@ -133,7 +179,6 @@
 
     <h1>ETH Bot</h1>
 
-    <!-- CONTROL -->
     <div class="card">
         <div class="buttons">
             <button class="start-btn" onclick="startBot()">Start</button>
@@ -144,7 +189,6 @@
         <div id="lastUpdated" class="last-updated"></div>
     </div>
 
-    <!-- STATUS -->
     <div class="card">
         <h2>Status</h2>
         <div id="statusGrid" class="status-grid"></div>
@@ -159,9 +203,13 @@
                 <div id="downBox" class="side-box"></div>
             </div>
         </div>
+
+        <div id="lastCompletedSection" style="display:none;">
+            <h3>Last Completed Bucket</h3>
+            <div id="lastCompletedGrid" class="bucket-grid"></div>
+        </div>
     </div>
 
-    <!-- LOGS -->
     <div class="card">
         <h2>Logs</h2>
         <pre id="logs"></pre>
@@ -186,50 +234,141 @@ function formatPrice(p) {
     return Number(p).toFixed(3);
 }
 
+function escapeHtml(text) {
+    if (text === null || text === undefined) return "";
+    return String(text)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+}
+
+function formatLowestSummary(lb) {
+    const up = lb.up_lowest_price_after_qualified;
+    const down = lb.down_lowest_price_after_qualified;
+
+    const upQualified = !!lb.up_qualified;
+    const downQualified = !!lb.down_qualified;
+
+    if (upQualified && !downQualified) {
+        return `UP: ${formatPrice(up)}`;
+    }
+    if (!upQualified && downQualified) {
+        return `DOWN: ${formatPrice(down)}`;
+    }
+    if (upQualified && downQualified) {
+        return `UP: ${formatPrice(up)} | DOWN: ${formatPrice(down)}`;
+    }
+    return "N/A";
+}
+
+function buildSimpleState(side) {
+    const parts = [];
+
+    if (side.hit_seen) {
+        if (!side.qualified && side.hold_seconds_elapsed > 0) {
+            parts.push(`Hit 0.70, Holding ${side.hold_seconds_elapsed}/${side.hold_seconds_target}s`);
+        } else {
+            parts.push("Hit 0.70");
+        }
+    }
+
+    if (side.qualified) parts.push("Qualified");
+    if (side.buy_filled) parts.push("Bought");
+    if (side.take_profit_hit) parts.push("Sold @ 0.96");
+    else if (side.sold) parts.push("Sold");
+
+    if (!side.buy_filled && side.buy_attempts > 0) {
+        parts.push(`Attempts ${side.buy_attempts}/10`);
+    }
+
+    if (parts.length > 0) {
+        return parts.join(", ");
+    }
+
+    if (side.qualification_closed && !side.qualified) {
+        return "Window Closed";
+    }
+
+    return "Idle";
+}
+
+function renderSideBox(title, side) {
+    const lowestText =
+        side.lowest_price_after_qualified === null || side.lowest_price_after_qualified === undefined
+            ? "N/A"
+            : formatPrice(side.lowest_price_after_qualified);
+
+    return `
+        <div class="side-title">${title}</div>
+        <div class="side-line">Price: ${formatPrice(side.current_price)}</div>
+        <div class="side-line">Lowest After Qualification: ${lowestText}</div>
+        <div class="side-line">${escapeHtml(buildSimpleState(side))}</div>
+    `;
+}
+
 function renderStatus(data) {
     lastData = data;
 
     document.getElementById("statusGrid").innerHTML = `
-        <div class="status-item"><div class="label">Status</div><div class="value">${data.status}</div></div>
+        <div class="status-item"><div class="label">Status</div><div class="value">${escapeHtml(data.status)}</div></div>
         <div class="status-item"><div class="label">Running</div><div class="value">${yesNo(data.running)}</div></div>
-        <div class="status-item"><div class="label">Now</div><div class="value">${data.now_tr}</div></div>
+        <div class="status-item"><div class="label">Now</div><div class="value">${escapeHtml(data.now_tr)}</div></div>
         <div class="status-item"><div class="label">Active Hours</div><div class="value">${yesNo(data.in_active_hours)}</div></div>
-        <div class="status-item"><div class="label">Session Start</div><div class="value">${data.session_start}</div></div>
-        <div class="status-item"><div class="label">Session End</div><div class="value">${data.session_end}</div></div>
+        <div class="status-item"><div class="label">Session Start</div><div class="value">${escapeHtml(data.session_start)}</div></div>
+        <div class="status-item"><div class="label">Session End</div><div class="value">${escapeHtml(data.session_end)}</div></div>
+        <div class="status-item"><div class="label">Daily Score</div><div class="value">${escapeHtml(String(data.daily_score ?? 0))}</div></div>
+        <div class="status-item"><div class="label">Stopped For Today</div><div class="value">${yesNo(data.daily_stop_hit)}</div></div>
+        <div class="status-item"><div class="label">Score Day</div><div class="value">${escapeHtml(data.score_day || "N/A")}</div></div>
+        <div class="status-item"><div class="label">Take Profit</div><div class="value">${escapeHtml(String(data.take_profit_price ?? 0.96))}</div></div>
+        <div class="status-item"><div class="label">Stop At +</div><div class="value">${escapeHtml(String(data.daily_target_score ?? 3))}</div></div>
+        <div class="status-item"><div class="label">Stop At -</div><div class="value">${escapeHtml(String(data.daily_stop_score ?? -5))}</div></div>
     `;
 
     if (!data.current_bucket) {
         document.getElementById("bucketSection").style.display = "none";
-        return;
+    } else {
+        document.getElementById("bucketSection").style.display = "block";
+
+        const b = data.current_bucket;
+
+        document.getElementById("bucketGrid").innerHTML = `
+            <div class="status-item"><div class="label">Start</div><div class="value">${escapeHtml(b.start)}</div></div>
+            <div class="status-item"><div class="label">End</div><div class="value">${escapeHtml(b.end)}</div></div>
+            <div class="status-item"><div class="label">Qualified Side(s)</div><div class="value">${escapeHtml(b.qualified_sides || "None")}</div></div>
+            <div class="status-item"><div class="label">Bought Side</div><div class="value">${escapeHtml(b.bought_side || "None")}</div></div>
+            <div class="status-item"><div class="label">Trade Result</div><div class="value">${escapeHtml(b.trade_result || "Open / None")}</div></div>
+            <div class="status-item"><div class="label">Trade Score</div><div class="value">${escapeHtml(b.trade_score == null ? "N/A" : String(b.trade_score))}</div></div>
+        `;
+
+        document.getElementById("upBox").innerHTML = renderSideBox("UP", b.up);
+        document.getElementById("downBox").innerHTML = renderSideBox("DOWN", b.down);
     }
 
-    document.getElementById("bucketSection").style.display = "block";
+    if (!data.last_completed_bucket) {
+        document.getElementById("lastCompletedSection").style.display = "none";
+    } else {
+        document.getElementById("lastCompletedSection").style.display = "block";
 
-    const b = data.current_bucket;
+        const lb = data.last_completed_bucket;
 
-    document.getElementById("bucketGrid").innerHTML = `
-        <div class="status-item"><div class="label">Slug</div><div class="value">${b.slug}</div></div>
-        <div class="status-item"><div class="label">Event</div><div class="value">${b.event_title}</div></div>
-        <div class="status-item"><div class="label">Start</div><div class="value">${b.start}</div></div>
-        <div class="status-item"><div class="label">End</div><div class="value">${b.end}</div></div>
-        <div class="status-item"><div class="label">Bought</div><div class="value">${b.bought_side || "None"}</div></div>
-    `;
-
-    document.getElementById("upBox").innerHTML = `
-        <div class="side-title">UP</div>
-        <div>Price: ${formatPrice(b.up.current_price)}</div>
-        <div>${b.up.state_text}</div>
-    `;
-
-    document.getElementById("downBox").innerHTML = `
-        <div class="side-title">DOWN</div>
-        <div>Price: ${formatPrice(b.down.current_price)}</div>
-        <div>${b.down.state_text}</div>
-    `;
+        document.getElementById("lastCompletedGrid").innerHTML = `
+            <div class="status-item"><div class="label">Start</div><div class="value">${escapeHtml(lb.start)}</div></div>
+            <div class="status-item"><div class="label">End</div><div class="value">${escapeHtml(lb.end)}</div></div>
+            <div class="status-item"><div class="label">Qualified Side(s)</div><div class="value">${escapeHtml(lb.qualified_sides || "None")}</div></div>
+            <div class="status-item"><div class="label">Lowest Price After Qualification</div><div class="value">${escapeHtml(formatLowestSummary(lb))}</div></div>
+            <div class="status-item"><div class="label">Bought Side</div><div class="value">${escapeHtml(lb.bought_side || "None")}</div></div>
+            <div class="status-item"><div class="label">Winner</div><div class="value">${escapeHtml(lb.winner || "Not resolved yet")}</div></div>
+            <div class="status-item"><div class="label">Trade Result</div><div class="value">${escapeHtml(lb.trade_result || "None")}</div></div>
+            <div class="status-item"><div class="label">Trade Score</div><div class="value">${escapeHtml(lb.trade_score == null ? "N/A" : String(lb.trade_score))}</div></div>
+        `;
+    }
 }
 
 function renderLogs(data) {
-    document.getElementById("logs").innerText = data.logs.join("\n");
+    const logsEl = document.getElementById("logs");
+    logsEl.innerText = data.logs.join("\n");
 }
 
 function updateClock() {
@@ -238,21 +377,36 @@ function updateClock() {
 }
 
 async function loadAll() {
-    const status = await fetchJSON("/api/status");
-    const logs = await fetchJSON("/api/logs?limit=100");
+    try {
+        const status = await fetchJSON("/api/status");
+        const logs = await fetchJSON("/api/logs?limit=0");
 
-    renderStatus(status);
-    renderLogs(logs);
-    updateClock();
+        renderStatus(status);
+        renderLogs(logs);
+        updateClock();
+        document.getElementById("message").innerText = "";
+    } catch (err) {
+        document.getElementById("message").innerText = "Could not refresh data.";
+    }
 }
 
 async function startBot() {
-    await fetch("/api/start", { method: "POST" });
+    try {
+        const res = await fetchJSON("/api/start", { method: "POST" });
+        document.getElementById("message").innerText = res.message || "Bot started.";
+    } catch (err) {
+        document.getElementById("message").innerText = "Failed to start bot.";
+    }
     loadAll();
 }
 
 async function stopBot() {
-    await fetch("/api/stop", { method: "POST" });
+    try {
+        const res = await fetchJSON("/api/stop", { method: "POST" });
+        document.getElementById("message").innerText = res.message || "Bot stop requested.";
+    } catch (err) {
+        document.getElementById("message").innerText = "Failed to stop bot.";
+    }
     loadAll();
 }
 
