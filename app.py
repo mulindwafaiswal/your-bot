@@ -61,7 +61,8 @@ def api_status():
 @app.route("/api/logs", methods=["GET"])
 @requires_auth
 def api_logs():
-    limit = request.args.get("limit", default=100, type=int)
+    # limit=0 means return all logs
+    limit = request.args.get("limit", default=0, type=int)
     return jsonify({"logs": bot.get_logs(limit=limit)})
 
 
